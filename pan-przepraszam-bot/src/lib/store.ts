@@ -14,10 +14,18 @@ export type WeakWord = {
   misses: number;
 };
 
+export type PendingFill = {
+  expected: string;
+  accepted: string[];
+  hintRu: string;
+  exp: number;
+};
+
 type Db = {
   groupChatId: number | null;
   boards: Record<string, Record<string, ScoreRow>>;
   weak: Record<string, WeakWord[]>;
+  pendingFills: Record<string, PendingFill>;
 };
 
 const DATA_DIR = path.resolve(process.cwd(), "data");
@@ -35,10 +43,62 @@ function isoWeekKey(date = new Date()): string {
 async function load(): Promise<Db> {
   try {
     const raw = await readFile(DB_PATH, "utf8");
-    return JSON.parse(raw) as Db;
+    const data = JSON.parse(raw) as Partial<Db>;
+    return {
+      groupChatId: data.groupChatId ?? null,
+      boards: data.boards ?? {},
+      weak: data.weak ?? {},
+      pendingFills: data.pendingFills ?? {},
+    };
   } catch {
-    return { groupChatId: null, boards: {}, weak: {} };
+    return { groupChatId: null, boards: {}, weak: {}, pendingFills: {} };
   }
+}
+
+function fillKey(chatId: number | string, userId: string): string {
+  return `${chatId}:${userId}`;
+}
+
+export async function setPendingFill(
+  chatId: number | string,
+  userId: string,
+  fill: Omit<PendingFill, "exp">,
+  ttlMs = 15 * 60_000,
+): Promise<void> {
+  const db = await load();
+  if (!db.pendingFills) db.pendingFills = {};
+  db.pendingFills[fillKey(chatId, userId)] = { ...fill, exp: Date.now() + ttlMs };
+  await save(db);
+}
+
+export async function takePendingFill(
+  chatId: number | string,
+  userId: string,
+): Promise<PendingFill | null> {
+  const db = await load();
+  if (!db.pendingFills) db.pendingFills = {};
+  const key = fillKey(chatId, userId);
+  const pending = db.pendingFills[key];
+  if (!pending) return null;
+  delete db.pendingFills[key];
+  await save(db);
+  if (pending.exp < Date.now()) return null;
+  return pending;
+}
+
+export async function peekPendingFill(
+  chatId: number | string,
+  userId: string,
+): Promise<PendingFill | null> {
+  const db = await load();
+  const pending = db.pendingFills?.[fillKey(chatId, userId)];
+  if (!pending) return null;
+  if (pending.exp < Date.now()) {
+    delete db.pendingFills![fillKey(chatId, userId)];
+    await save(db);
+    return null;
+  }
+  return pending;
 }
 
 async function save(db: Db): Promise<void> {

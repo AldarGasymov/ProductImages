@@ -1,13 +1,22 @@
-import { Bot, InputFile, webhookCallback, type Context } from "grammy";
-import { extractMeta, formatHelp, formatLeaderboard, formatQuizPost, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
+import { Bot, InlineKeyboard, InputFile, webhookCallback, type Context } from "grammy";
+import {
+  buildFillQuestion,
+  buildMcQuestion,
+  isFillCorrect,
+  normalizeAnswer,
+} from "./lib/exercises.js";
+import { extractMeta, formatHelp, formatLeaderboard, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
 import { coachReply, geminiErrorHint, transcribePolishAudio } from "./lib/gemini.js";
 import {
   addScore,
   getGroupChatId,
   leaderboard,
   listWeakWords,
+  peekPendingFill,
   rememberGroupChatId,
   saveWeakWord,
+  setPendingFill,
+  takePendingFill,
 } from "./lib/store.js";
 import { themeForDate } from "./lib/topics.js";
 import {
@@ -175,11 +184,62 @@ export function createBot(token: string): Bot {
     }
   });
 
-  bot.command("quiz", async (ctx) => {
+  bot.command(["quiz", "cwiczenie"], async (ctx) => {
     if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
       await rememberGroupChatId(ctx.chat.id);
     }
-    await ctx.reply(formatQuizPost());
+    const q = buildMcQuestion();
+    const kb = new InlineKeyboard();
+    q.options.forEach((opt, i) => {
+      // callback_data max 64 bytes — store indexes only
+      kb.text(`${"ABC"[i]}. ${opt.slice(0, 40)}`, `mc:${q.correctIndex}:${i}`).row();
+    });
+    await ctx.reply(q.prompt + "\n\nWybierz przycisk 👇", { reply_markup: kb });
+  });
+
+  bot.command(["pisz", "slowo"], async (ctx) => {
+    if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
+      await rememberGroupChatId(ctx.chat.id);
+    }
+    const { userId } = displayName(ctx);
+    const fill = buildFillQuestion();
+    await setPendingFill(ctx.chat!.id, userId, {
+      expected: fill.expected,
+      accepted: fill.accepted,
+      hintRu: fill.hintRu,
+    });
+    await ctx.reply(fill.prompt);
+  });
+
+  bot.on("callback_query:data", async (ctx) => {
+    const data = ctx.callbackQuery.data;
+    if (!data.startsWith("mc:")) {
+      await ctx.answerCallbackQuery();
+      return;
+    }
+    const parts = data.split(":");
+    const correctIndex = Number(parts[1]);
+    const chosenIndex = Number(parts[2]);
+    if (Number.isNaN(correctIndex) || Number.isNaN(chosenIndex)) {
+      await ctx.answerCallbackQuery({ text: "Stare pytanie — wpisz /quiz" });
+      return;
+    }
+
+    const { userId, name } = displayName(ctx);
+    const ok = chosenIndex === correctIndex;
+    if (ok) {
+      await addScore({ userId, displayName: name, points: 1 });
+      await ctx.answerCallbackQuery({ text: "Brawo! +1" });
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => undefined);
+      await ctx.reply(
+        `✅ Dobrze, ${name}! +1 punkt\nNapisz /pisz — krótkie ćwiczenie «jedno słowo».\nLub /quiz — kolejne pytanie z przyciskami.`,
+      );
+    } else {
+      await ctx.answerCallbackQuery({ text: "Nie tym razem" });
+      await ctx.reply(
+        `❌ Nie tym razem.\nPoprawna była opcja ${"ABC"[correctIndex]}.\nSpróbuj /quiz jeszcze raz — albo /pisz (wpisz jedno słowo).`,
+      );
+    }
   });
 
   bot.command("ranking", async (ctx) => {
@@ -202,6 +262,38 @@ export function createBot(token: string): Bot {
     if (text.startsWith("/")) return;
 
     const chatType = ctx.chat.type;
+    const { userId, name } = displayName(ctx);
+
+    // Pending "write one word" exercise takes priority
+    const pending = await peekPendingFill(ctx.chat.id, userId);
+    if (pending) {
+      const answer = normalizeAnswer(text);
+      if (!answer) return;
+      await takePendingFill(ctx.chat.id, userId);
+      if (isFillCorrect(text, {
+        id: "pending",
+        prompt: "",
+        expected: pending.expected,
+        accepted: pending.accepted,
+        hintRu: pending.hintRu,
+      })) {
+        await addScore({ userId, displayName: name, points: 1 });
+        await ctx.reply(
+          `✅ Tak! «${pending.expected}»\n+1 punkt. Jeszcze? /pisz albo /quiz`,
+        );
+      } else {
+        await saveWeakWord({
+          userId,
+          pl: pending.expected,
+          gloss: pending.hintRu,
+        });
+        await ctx.reply(
+          `❌ Prawie. Szukaliśmy: «${pending.expected}»\n(${pending.hintRu})\nSpróbuj /pisz ponownie.`,
+        );
+      }
+      return;
+    }
+
     if (isGroup(chatType) && !shouldHandleGroupMessage(ctx)) return;
 
     try {
