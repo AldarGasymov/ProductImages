@@ -15,11 +15,13 @@ Goals: spoken fluency and vocabulary. Tone: warm, short, encouraging. Never sham
 Prefer Polish for practice; add brief Russian glosses when helpful.
 Keep replies under 1200 characters. No markdown tables.`;
 
+/** Free-tier friendly IDs as of late 2026 (AI Studio / Gemini API). */
 const DEFAULT_MODELS = [
-  "gemini-2.0-flash",
-  "gemini-2.0-flash-001",
-  "gemini-1.5-flash",
-  "gemini-1.5-flash-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-3.6-flash",
 ];
 
 export async function coachReply(input: {
@@ -60,7 +62,7 @@ export function geminiErrorHint(error: unknown): string {
     return "Problem z GEMINI_API_KEY w pliku .env — sprawdź klucz na aistudio.google.com/apikey";
   }
   if (/404|not found|model/i.test(msg)) {
-    return "Model Gemini niedostępny. Dopisz do .env: GEMINI_MODEL=gemini-1.5-flash";
+    return "Model Gemini niedostępny. Dopisz do .env: GEMINI_MODEL=gemini-3.5-flash-lite";
   }
   if (/quota|rate|429/i.test(msg)) {
     return "Limit darmowego Gemini na teraz wyczerpany — spróbuj za kilka minut.";
