@@ -71,6 +71,7 @@ export function formatHelp(): string {
     "Pan Przepraszam — klub A2",
     "",
     "/tema — temat dnia",
+    "/glos — wymowa zwrotów dnia (audio)",
     "/quiz — mini-quiz",
     "/ranking — punkty tygodnia",
     "/slownik — słabe słówka (DM)",

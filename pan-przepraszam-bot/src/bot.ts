@@ -1,4 +1,4 @@
-import { Bot, webhookCallback } from "grammy";
+import { Bot, InputFile, webhookCallback } from "grammy";
 import { extractMeta, formatHelp, formatLeaderboard, formatQuizPost, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
 import { coachReply, geminiErrorHint } from "./lib/gemini.js";
 import {
@@ -9,6 +9,8 @@ import {
   rememberGroupChatId,
   saveWeakWord,
 } from "./lib/store.js";
+import { themeForDate } from "./lib/topics.js";
+import { buildThemeNarration, synthesizePolishMp3 } from "./lib/tts.js";
 
 function displayName(ctx: {
   from?: { id: number; first_name?: string; last_name?: string; username?: string };
@@ -68,6 +70,33 @@ export function createBot(token: string): Bot {
       await rememberGroupChatId(ctx.chat.id);
     }
     await ctx.reply(formatThemePost("full"));
+    await ctx.reply("🎧 Napisz /glos żeby usłyszeć wymowę zwrotów.");
+  });
+
+  bot.command("glos", async (ctx) => {
+    if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
+      await rememberGroupChatId(ctx.chat.id);
+    }
+    const { theme } = themeForDate();
+    const waiting = await ctx.reply("🎙 Generuję wymowę…");
+    try {
+      const script = buildThemeNarration(theme.phrases);
+      const mp3 = await synthesizePolishMp3(script);
+      await ctx.replyWithAudio(new InputFile(mp3, "wymowa.mp3"), {
+        title: `Wymowa — ${theme.titlePl}`,
+        performer: "Pan Przepraszam",
+        caption: `🎧 ${theme.titlePl}\n${theme.phrases.map((p, i) => `${i + 1}. ${p.pl}`).join("\n")}`,
+      });
+    } catch (error) {
+      console.error("tts failed", error);
+      await ctx.reply("Nie udało się wygenerować audio. Spróbuj za chwilę (/glos).");
+    } finally {
+      try {
+        await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
+      } catch {
+        /* ignore */
+      }
+    }
   });
 
   bot.command("quiz", async (ctx) => {

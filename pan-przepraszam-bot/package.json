@@ -17,6 +17,7 @@
     "@google/generative-ai": "^0.24.1",
     "dotenv": "^16.6.1",
     "grammy": "^1.38.3",
+    "msedge-tts": "^2.1.1",
     "node-cron": "^4.2.1"
   },
   "devDependencies": {
