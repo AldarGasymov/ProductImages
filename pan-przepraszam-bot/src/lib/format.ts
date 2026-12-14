@@ -72,6 +72,7 @@ export function formatHelp(): string {
     "",
     "/tema — temat dnia",
     "/glos — wymowa zwrotów dnia (audio)",
+    "Odpowiedzi w rozmowie są też duplikowane audio (wyłącz: VOICE_REPLY=off)",
     "/quiz — mini-quiz",
     "/ranking — punkty tygodnia",
     "/slownik — słabe słówka (DM)",

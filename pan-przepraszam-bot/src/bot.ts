@@ -10,7 +10,37 @@ import {
   saveWeakWord,
 } from "./lib/store.js";
 import { themeForDate } from "./lib/topics.js";
-import { buildThemeNarration, synthesizePolishMp3 } from "./lib/tts.js";
+import {
+  buildThemeNarration,
+  synthesizePolishMp3,
+  textForSpeech,
+  voiceRepliesEnabled,
+} from "./lib/tts.js";
+
+type ReplyCtx = {
+  reply: (text: string) => Promise<unknown>;
+  replyWithAudio: (
+    audio: InputFile,
+    other?: { title?: string; performer?: string; caption?: string },
+  ) => Promise<unknown>;
+};
+
+async function replyTextAndVoice(ctx: ReplyCtx, text: string): Promise<void> {
+  await ctx.reply(text);
+  if (!voiceRepliesEnabled()) return;
+  const spoken = textForSpeech(text);
+  if (!spoken) return;
+  try {
+    const mp3 = await synthesizePolishMp3(spoken);
+    await ctx.replyWithAudio(new InputFile(mp3, "odpowiedz.mp3"), {
+      title: "Pan Przepraszam",
+      performer: "Pan Przepraszam",
+      caption: "🎧 Wymowa odpowiedzi",
+    });
+  } catch (error) {
+    console.error("voice duplicate failed", error);
+  }
+}
 
 function displayName(ctx: {
   from?: { id: number; first_name?: string; last_name?: string; username?: string };
@@ -141,7 +171,8 @@ export function createBot(token: string): Bot {
         context: [
           themeContextForCoach(),
           `Chat: ${where}. Learner: ${name} (id=${userId}).`,
-          "Reply helpfully. Soft-correct Polish. Keep it short.",
+          "Reply helpfully. Soft-correct Polish. Keep it short (max ~8 lines).",
+          "Put the main Polish sentences first; Russian glosses only in parentheses.",
         ].join("\n"),
       });
       const meta = extractMeta(raw);
@@ -151,8 +182,10 @@ export function createBot(token: string): Bot {
       if (meta.award) {
         await addScore({ userId, displayName: name, points: 1 });
       }
-      // Group quiz-like free answers also get a courtesy point occasionally via model flag.
-      await ctx.reply(meta.clean || "Napisz proszę jeszcze raz po polsku 🙂");
+      await replyTextAndVoice(
+        ctx,
+        meta.clean || "Napisz proszę jeszcze raz po polsku 🙂",
+      );
     } catch (error) {
       console.error("coach failed", error);
       await ctx.reply(

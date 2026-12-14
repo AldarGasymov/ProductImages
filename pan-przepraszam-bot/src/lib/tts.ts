@@ -19,9 +19,25 @@ async function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
 
 const voice = process.env.TTS_VOICE?.trim() || "pl-PL-ZofiaNeural";
 
+/** Strip Russian glosses / markdown so Polish TTS sounds clean. */
+export function textForSpeech(text: string): string {
+  return text
+    .replace(/\([^)]*[\u0400-\u04FF][^)]*\)/g, "")
+    .replace(/[\u0400-\u04FF]+/g, " ")
+    .replace(/[*_`#>/]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 1200);
+}
+
+export function voiceRepliesEnabled(): boolean {
+  const raw = (process.env.VOICE_REPLY ?? "always").trim().toLowerCase();
+  return raw !== "off" && raw !== "0" && raw !== "false" && raw !== "no";
+}
+
 /** Polish neural TTS via Edge Read Aloud (no API key). Returns MP3. */
 export async function synthesizePolishMp3(text: string): Promise<Buffer> {
-  const cleaned = text.trim().slice(0, 800);
+  const cleaned = textForSpeech(text);
   if (!cleaned) throw new Error("empty TTS text");
 
   const tts = new MsEdgeTTS();
