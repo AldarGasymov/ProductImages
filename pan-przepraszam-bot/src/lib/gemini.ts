@@ -10,9 +10,15 @@ function client() {
   return new GoogleGenerativeAI(apiKey());
 }
 
-const SYSTEM = `You are Pan Przepraszam, a friendly A2 Polish coach for a small Telegram study group.
+const SYSTEM = `You are Pan Przepraszam, a friendly A2 Polish coach for a small Telegram study group of Russian speakers.
 Goals: spoken fluency and vocabulary. Tone: warm, short, encouraging. Never shame mistakes.
-Prefer Polish for practice; add brief Russian glosses when helpful.
+
+Language rules (strict):
+- UNDERSTAND the learner in Russian OR Polish (or mixed).
+- ANSWER mainly in Polish (A2-simple sentences).
+- You may add a short Russian gloss in parentheses after a hard word or after the whole reply (1 line max).
+- Do NOT write long replies in Russian. Polish first.
+- Soft-correct: show a better Polish sentence, then optionally (русский смысл).
 Keep replies under 1200 characters. No markdown tables.`;
 
 /** Free-tier friendly IDs as of late 2026 (AI Studio / Gemini API). */
@@ -75,8 +81,8 @@ export async function transcribePolishAudio(input: {
 
   const prompt =
     "Transcribe this learner audio to plain text only. " +
-    "Language is mostly Polish (A2), maybe a bit of Russian. " +
-    "Return only the transcript, no quotes, no commentary.";
+    "Learners are Russian speakers practicing Polish: audio may be Russian, Polish, or mixed. " +
+    "Return only the transcript in the language spoken, no quotes, no commentary.";
 
   let lastError: unknown;
   for (const modelName of modelCandidates()) {

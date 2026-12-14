@@ -118,8 +118,9 @@ async function runCoachTurn(
     context: [
       themeContextForCoach(),
       `Chat: ${where}. Learner: ${name} (id=${userId}).`,
-      "Reply helpfully. Soft-correct Polish. Keep it short (max ~8 lines).",
-      "Put the main Polish sentences first; Russian glosses only in parentheses.",
+      "Learner may write in Russian or Polish. Always understand both.",
+      "Reply mainly in Polish (A2). Short Russian gloss in parentheses is OK.",
+      "Soft-correct into a better Polish sentence. Keep it short (max ~8 lines).",
     ].join("\n"),
   });
   const meta = extractMeta(raw);

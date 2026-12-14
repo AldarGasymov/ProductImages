@@ -81,8 +81,8 @@ export function formatHelp(): string {
     "Odpowiedzi w rozmowie są też duplikowane audio (wyłącz: VOICE_REPLY=off)",
     "",
     "W grupie: komendy, @bot lub odpowiedź na moją wiadomość.",
-    "W DM: pisz lub wyślij voice po polsku — poprawię delikatnie.",
-    "W grupie voice: jako reply na moją wiadomość.",
+    "Możesz pisać po rosyjsku — odpowiem po polsku (krótki tłumaczenie w nawiasie).",
+    "W DM: tekst lub voice. W grupie voice: reply na moją wiadomość.",
   ].join("\n");
 }
 
@@ -93,6 +93,7 @@ export function themeContextForCoach(): string {
     `Phrases: ${theme.phrases.map((p) => p.pl).join(" | ")}`,
     `Discussion prompts: ${theme.discussion.join(" / ")}`,
     `Tomorrow: ${tomorrow.titlePl}.`,
+    "Learner language: Russian OK to understand; your reply language: Polish first.",
     "If the learner struggles with a word, mention WEAK_WORD: <polish> | <russian gloss> on its own line at the end.",
     "If they made a sincere attempt, mention AWARD_POINT at the end.",
   ].join("\n");
