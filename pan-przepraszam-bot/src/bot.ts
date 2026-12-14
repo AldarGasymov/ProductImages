@@ -1,6 +1,6 @@
 import { Bot, webhookCallback } from "grammy";
 import { extractMeta, formatHelp, formatLeaderboard, formatQuizPost, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
-import { coachReply } from "./lib/gemini.js";
+import { coachReply, geminiErrorHint } from "./lib/gemini.js";
 import {
   addScore,
   getGroupChatId,
@@ -127,7 +127,7 @@ export function createBot(token: string): Bot {
     } catch (error) {
       console.error("coach failed", error);
       await ctx.reply(
-        "Chwilowo nie mogę połączyć się z modelem. Spróbuj /tema albo napisz za minutę.",
+        `Chwilowo nie mogę połączyć się z modelem.\n${geminiErrorHint(error)}`,
       );
     }
   });
