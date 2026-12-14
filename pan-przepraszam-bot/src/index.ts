@@ -93,7 +93,26 @@ async function main() {
     return;
   }
 
-  await bot.api.deleteWebhook({ drop_pending_updates: true });
+  try {
+    const me = await bot.api.getMe();
+    console.log(`Token OK — @${me.username} (id ${me.id})`);
+  } catch (error) {
+    console.error(
+      "Telegram token check failed (getMe). Fix TELEGRAM_BOT_TOKEN in .env:\n" +
+        "- copy token again from @BotFather (no spaces, no quotes)\n" +
+        "- format looks like 123456789:AAH...\n" +
+        "- then save .env and run npm start again",
+    );
+    console.error(error);
+    process.exit(1);
+  }
+
+  try {
+    await bot.api.deleteWebhook({ drop_pending_updates: true });
+  } catch (error) {
+    console.warn("deleteWebhook skipped:", error);
+  }
+
   console.log("Starting long polling…");
   await bot.start({
     onStart: (info) => console.log(`Bot @${info.username} running (polling)`),
