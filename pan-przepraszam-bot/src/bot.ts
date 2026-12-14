@@ -1,6 +1,6 @@
-import { Bot, InputFile, webhookCallback } from "grammy";
+import { Bot, InputFile, webhookCallback, type Context } from "grammy";
 import { extractMeta, formatHelp, formatLeaderboard, formatQuizPost, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
-import { coachReply, geminiErrorHint } from "./lib/gemini.js";
+import { coachReply, geminiErrorHint, transcribePolishAudio } from "./lib/gemini.js";
 import {
   addScore,
   getGroupChatId,
@@ -58,23 +58,69 @@ function isGroup(chatType: string | undefined): boolean {
   return chatType === "group" || chatType === "supergroup";
 }
 
-function shouldHandleGroupText(ctx: {
-  message?: {
-    text?: string;
-    entities?: Array<{ type: string; offset: number }>;
-    reply_to_message?: { from?: { username?: string; is_bot?: boolean } };
-  };
-}): boolean {
-  const text = ctx.message?.text ?? "";
-  const entities = ctx.message?.entities ?? [];
+function shouldHandleGroupMessage(ctx: Context): boolean {
+  const msg = ctx.message;
+  if (!msg) return false;
+  const text = "text" in msg && typeof msg.text === "string" ? msg.text : "";
+  const entities = msg.entities ?? [];
   const isCommand = entities.some((e) => e.type === "bot_command" && e.offset === 0);
   const username = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, "").toLowerCase();
   const mentioned =
     Boolean(username) &&
     entities.some((e) => e.type === "mention") &&
     text.toLowerCase().includes(`@${username}`);
-  const replyToBot = Boolean(ctx.message?.reply_to_message?.from?.is_bot);
-  return isCommand || mentioned || replyToBot;
+  const replyToBot = Boolean(msg.reply_to_message?.from?.is_bot);
+  const isVoiceOrAudio = Boolean(msg.voice || msg.audio);
+  // In groups: commands, @mention, reply to bot, or voice/audio reply to bot / any voice in small club
+  if (isCommand || mentioned || replyToBot) return true;
+  return isVoiceOrAudio && replyToBot;
+}
+
+async function downloadTelegramFile(ctx: Context, fileId: string): Promise<Buffer> {
+  const file = await ctx.api.getFile(fileId);
+  if (!file.file_path) throw new Error("Telegram file_path missing");
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) throw new Error("TELEGRAM_BOT_TOKEN missing");
+  const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`download failed HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function runCoachTurn(
+  ctx: Context,
+  userMessage: string,
+  opts?: { heardLabel?: string },
+): Promise<void> {
+  const chatType = ctx.chat?.type ?? "private";
+  if (isGroup(chatType) && ctx.chat?.id) {
+    await rememberGroupChatId(ctx.chat.id);
+  }
+
+  const { userId, name } = displayName(ctx);
+  const where = chatType === "private" ? "private DM" : "group chat";
+
+  if (opts?.heardLabel) {
+    await ctx.reply(opts.heardLabel);
+  }
+
+  const raw = await coachReply({
+    userMessage,
+    context: [
+      themeContextForCoach(),
+      `Chat: ${where}. Learner: ${name} (id=${userId}).`,
+      "Reply helpfully. Soft-correct Polish. Keep it short (max ~8 lines).",
+      "Put the main Polish sentences first; Russian glosses only in parentheses.",
+    ].join("\n"),
+  });
+  const meta = extractMeta(raw);
+  for (const w of meta.weak) {
+    await saveWeakWord({ userId, pl: w.pl, gloss: w.gloss });
+  }
+  if (meta.award) {
+    await addScore({ userId, displayName: name, points: 1 });
+  }
+  await replyTextAndVoice(ctx, meta.clean || "Napisz proszę jeszcze raz po polsku 🙂");
 }
 
 export function createBot(token: string): Bot {
@@ -100,7 +146,7 @@ export function createBot(token: string): Bot {
       await rememberGroupChatId(ctx.chat.id);
     }
     await ctx.reply(formatThemePost("full"));
-    await ctx.reply("🎧 Napisz /glos żeby usłyszeć wymowę zwrotów.");
+    await ctx.reply("🎧 Napisz /glos żeby usłyszeć wymowę zwrotów.\n🎤 Możesz też wysłać wiadomość głosową.");
   });
 
   bot.command("glos", async (ctx) => {
@@ -156,41 +202,53 @@ export function createBot(token: string): Bot {
     if (text.startsWith("/")) return;
 
     const chatType = ctx.chat.type;
-    if (isGroup(chatType) && !shouldHandleGroupText(ctx)) return;
-
-    if (isGroup(chatType) && ctx.chat.id) {
-      await rememberGroupChatId(ctx.chat.id);
-    }
-
-    const { userId, name } = displayName(ctx);
-    const where = chatType === "private" ? "private DM" : "group chat";
+    if (isGroup(chatType) && !shouldHandleGroupMessage(ctx)) return;
 
     try {
-      const raw = await coachReply({
-        userMessage: text,
-        context: [
-          themeContextForCoach(),
-          `Chat: ${where}. Learner: ${name} (id=${userId}).`,
-          "Reply helpfully. Soft-correct Polish. Keep it short (max ~8 lines).",
-          "Put the main Polish sentences first; Russian glosses only in parentheses.",
-        ].join("\n"),
-      });
-      const meta = extractMeta(raw);
-      for (const w of meta.weak) {
-        await saveWeakWord({ userId, pl: w.pl, gloss: w.gloss });
-      }
-      if (meta.award) {
-        await addScore({ userId, displayName: name, points: 1 });
-      }
-      await replyTextAndVoice(
-        ctx,
-        meta.clean || "Napisz proszę jeszcze raz po polsku 🙂",
-      );
+      await runCoachTurn(ctx, text);
     } catch (error) {
       console.error("coach failed", error);
       await ctx.reply(
         `Chwilowo nie mogę połączyć się z modelem.\n${geminiErrorHint(error)}`,
       );
+    }
+  });
+
+  bot.on(["message:voice", "message:audio"], async (ctx) => {
+    const chatType = ctx.chat.type;
+    if (isGroup(chatType) && !shouldHandleGroupMessage(ctx)) {
+      await ctx.reply("W grupie wyślij voice jako odpowiedź (reply) na moją wiadomość.");
+      return;
+    }
+
+    const voice = ctx.message.voice;
+    const audio = ctx.message.audio;
+    const fileId = voice?.file_id ?? audio?.file_id;
+    if (!fileId) return;
+
+    const waiting = await ctx.reply("🎤 Słucham…");
+    try {
+      const bytes = await downloadTelegramFile(ctx, fileId);
+      const mimeType = audio?.mime_type || "audio/ogg";
+      const transcript = await transcribePolishAudio({ bytes, mimeType });
+      if (!transcript) {
+        await ctx.reply("Nie dosłyszałem. Nagraj jeszcze raz wyraźniej po polsku.");
+        return;
+      }
+      await runCoachTurn(ctx, transcript, {
+        heardLabel: `Usłyszałem: «${transcript}»`,
+      });
+    } catch (error) {
+      console.error("voice message failed", error);
+      await ctx.reply(
+        `Nie udało się rozpoznać głosu.\n${geminiErrorHint(error)}`,
+      );
+    } finally {
+      try {
+        await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
+      } catch {
+        /* ignore */
+      }
     }
   });
 

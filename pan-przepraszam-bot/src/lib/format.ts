@@ -79,7 +79,8 @@ export function formatHelp(): string {
     "/pomoc — ta lista",
     "",
     "W grupie: komendy, @bot lub odpowiedź na moją wiadomość.",
-    "W DM: pisz po polsku — poprawię delikatnie.",
+    "W DM: pisz lub wyślij voice po polsku — poprawię delikatnie.",
+    "W grupie voice: jako reply na moją wiadomość.",
   ].join("\n");
 }
 

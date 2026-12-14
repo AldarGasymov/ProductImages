@@ -24,19 +24,21 @@ const DEFAULT_MODELS = [
   "gemini-3.6-flash",
 ];
 
+function modelCandidates(): string[] {
+  const preferred = process.env.GEMINI_MODEL?.trim();
+  return preferred
+    ? [preferred, ...DEFAULT_MODELS.filter((m) => m !== preferred)]
+    : DEFAULT_MODELS;
+}
+
 export async function coachReply(input: {
   userMessage: string;
   context: string;
 }): Promise<string> {
-  const preferred = process.env.GEMINI_MODEL?.trim();
-  const models = preferred
-    ? [preferred, ...DEFAULT_MODELS.filter((m) => m !== preferred)]
-    : DEFAULT_MODELS;
-
   const prompt = `${input.context}\n\nLearner message:\n${input.userMessage}`;
   let lastError: unknown;
 
-  for (const modelName of models) {
+  for (const modelName of modelCandidates()) {
     try {
       const model = client().getGenerativeModel({
         model: modelName,
@@ -50,6 +52,52 @@ export async function coachReply(input: {
     } catch (error) {
       lastError = error;
       console.error(`Gemini model ${modelName} failed:`, error);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+/** Transcribe learner voice/audio (Polish A2) to plain text. */
+export async function transcribePolishAudio(input: {
+  bytes: Buffer;
+  mimeType: string;
+}): Promise<string> {
+  const mimeType = input.mimeType.includes("ogg")
+    ? "audio/ogg"
+    : input.mimeType.includes("mp4") || input.mimeType.includes("m4a")
+      ? "audio/mp4"
+      : input.mimeType.includes("mpeg") || input.mimeType.includes("mp3")
+        ? "audio/mpeg"
+        : input.mimeType.includes("wav")
+          ? "audio/wav"
+          : "audio/ogg";
+
+  const prompt =
+    "Transcribe this learner audio to plain text only. " +
+    "Language is mostly Polish (A2), maybe a bit of Russian. " +
+    "Return only the transcript, no quotes, no commentary.";
+
+  let lastError: unknown;
+  for (const modelName of modelCandidates()) {
+    try {
+      const model = client().getGenerativeModel({ model: modelName });
+      const result = await model.generateContent([
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType,
+            data: input.bytes.toString("base64"),
+          },
+        },
+      ]);
+      const text = result.response.text()?.trim();
+      if (!text) continue;
+      console.log(`STT OK via ${modelName}`);
+      return text.replace(/^["«]|["»]$/g, "").trim();
+    } catch (error) {
+      lastError = error;
+      console.error(`STT model ${modelName} failed:`, error);
     }
   }
 
