@@ -11,7 +11,7 @@ export function formatThemePost(kind: "full" | "teaser" = "full"): string {
   if (kind === "teaser") {
     return [
       `🌙 Jutro: ${tomorrow.titlePl} (${tomorrow.titleRu})`,
-      "Przygotujcie 2–3 zdania po polsku.",
+      "Przygotujcie 2–3 zdania / omówcie w grupie.",
     ].join("\n");
   }
 
@@ -26,8 +26,6 @@ export function formatThemePost(kind: "full" | "teaser" = "full"): string {
     questions,
     "",
     `🔜 Jutro: ${tomorrow.titlePl}`,
-    "",
-    "Odpowiadajcie po polsku. W DM mogę delikatnie poprawić.",
   ].join("\n");
 }
 
@@ -41,14 +39,14 @@ export function formatQuizPost(): string {
     `2) Użyj w zdaniu słowa/zwrotu: «${hint}»`,
     `3) Co znaczy: «${theme.phrases[2]?.pl ?? theme.quizHints[1] ?? hint}»?`,
     "",
-    "Odpowiedzcie w grupie. Za próbę +1 punkt (/ranking).",
+    "Odpowiedzi w DM (przycisk pod zadaniem).",
     `Jutro: ${tomorrow.titlePl}`,
   ].join("\n");
 }
 
 export function formatLeaderboard(week: string, rows: ScoreRow[]): string {
   if (rows.length === 0) {
-    return `🏆 Ranking (${week})\nNa razie pusto — odpowiedzcie na quiz!`;
+    return `🏆 Ranking (${week})\nNa razie pusto — zrób /quiz w DM!`;
   }
   const body = rows
     .map((r, i) => `${i + 1}. ${r.displayName} — ${r.points} pkt (${r.answers} odp.)`)
@@ -70,21 +68,18 @@ export function formatHelp(): string {
   return [
     "Pan Przepraszam — klub A2",
     "",
-    "/tema — temat dnia (gotowy)",
-    "/frazy <temat> — top 10 popularnych zwrotów + kluczowe słowa",
-    "   np. /frazy на заправке",
-    "/glos — wymowa zwrotów dnia (audio)",
-    "/quiz — pytanie z przyciskami A/B/C (łatwe)",
-    "/pisz — wpisz JEDNO słowo po polsku",
-    "/ranking — punkty tygodnia",
-    "/slownik — słabe słówka (DM)",
-    "/pomoc — ta lista",
+    "📌 GRUPA = wspólne zadania + rozmowa ludzi",
+    "📩 DM = quiz, słowa, poprawki, pytania",
     "",
-    "Odpowiedzi w rozmowie są też duplikowane audio (wyłącz: VOICE_REPLY=off)",
+    "/tema — temat dnia (w grupie z przyciskami do DM)",
+    "/frazy <temat> — top 10 zwrotów + kluczowe słowa",
+    "/quiz — w grupie: link do DM; w DM: przyciski A/B/C",
+    "/pisz — w grupie: link do DM; w DM: jedno słowo",
+    "/glos — audio wymowy",
+    "/ranking — punkty",
+    "/slownik — słabe słowa (DM)",
     "",
-    "W grupie: komendy, @bot lub odpowiedź na moją wiadomość.",
-    "Możesz pisać po rosyjsku — odpowiem po polsku (krótki tłumaczenie w nawiasie).",
-    "W DM: tekst lub voice. W grupie voice: reply na moją wiadomość.",
+    "Po rozmowie w grupie: otwórz DM i zapytaj po rosyjsku — odpowiem po polsku.",
   ].join("\n");
 }
 

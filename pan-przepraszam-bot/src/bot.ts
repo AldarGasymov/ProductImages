@@ -40,6 +40,16 @@ type ReplyCtx = {
   ) => Promise<unknown>;
 };
 
+function botUsername(): string {
+  return process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, "") || "PanPrzepraszamBot";
+}
+
+/** Deep-link button into private chat with the bot. */
+function dmKeyboard(startPayload: string, label = "➡️ Odpowiedz w DM"): InlineKeyboard {
+  const safe = startPayload.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "ask";
+  return new InlineKeyboard().url(label, `https://t.me/${botUsername()}?start=${safe}`);
+}
+
 async function replyTextAndVoice(ctx: ReplyCtx, text: string): Promise<void> {
   await ctx.reply(text);
   if (!voiceRepliesEnabled()) return;
@@ -73,22 +83,16 @@ function isGroup(chatType: string | undefined): boolean {
   return chatType === "group" || chatType === "supergroup";
 }
 
-function shouldHandleGroupMessage(ctx: Context): boolean {
-  const msg = ctx.message;
-  if (!msg) return false;
-  const text = "text" in msg && typeof msg.text === "string" ? msg.text : "";
-  const entities = msg.entities ?? [];
-  const isCommand = entities.some((e) => e.type === "bot_command" && e.offset === 0);
-  const username = process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, "").toLowerCase();
-  const mentioned =
-    Boolean(username) &&
-    entities.some((e) => e.type === "mention") &&
-    text.toLowerCase().includes(`@${username}`);
-  const replyToBot = Boolean(msg.reply_to_message?.from?.is_bot);
-  const isVoiceOrAudio = Boolean(msg.voice || msg.audio);
-  // In groups: commands, @mention, reply to bot, or voice/audio reply to bot / any voice in small club
-  if (isCommand || mentioned || replyToBot) return true;
-  return isVoiceOrAudio && replyToBot;
+function isGroupCommand(ctx: Context): boolean {
+  const entities = ctx.message?.entities ?? [];
+  return entities.some((e) => e.type === "bot_command" && e.offset === 0);
+}
+
+async function redirectToDm(ctx: Context, reason: string, startPayload = "ask"): Promise<void> {
+  await ctx.reply(
+    `${reason}\n\nW grupie rozmawiacie między sobą.\nĆwiczenia i poprawki — w DM.`,
+    { reply_markup: dmKeyboard(startPayload, "➡️ Otwórz czat z botem") },
+  );
 }
 
 async function downloadTelegramFile(ctx: Context, fileId: string): Promise<Buffer> {
@@ -127,6 +131,7 @@ async function runCoachTurn(
       "Learner may write in Russian or Polish. Always understand both.",
       "Reply mainly in Polish (A2). Short Russian gloss in parentheses is OK.",
       "Soft-correct into a better Polish sentence. Keep it short (max ~8 lines).",
+      "If they ask what they didn't understand after group talk, explain simply in Polish + short RU gloss.",
     ].join("\n"),
   });
   const meta = extractMeta(raw);
@@ -139,14 +144,65 @@ async function runCoachTurn(
   await replyTextAndVoice(ctx, meta.clean || "Napisz proszę jeszcze raz po polsku 🙂");
 }
 
+async function sendMcInDm(ctx: Context): Promise<void> {
+  const q = buildMcQuestion();
+  const kb = new InlineKeyboard();
+  q.options.forEach((opt, i) => {
+    kb.text(`${"ABC"[i]}. ${opt.slice(0, 40)}`, `mc:${q.correctIndex}:${i}`).row();
+  });
+  await ctx.reply(q.prompt + "\n\nWybierz przycisk 👇", { reply_markup: kb });
+}
+
+async function sendFillInDm(ctx: Context): Promise<void> {
+  const { userId } = displayName(ctx);
+  const fill = buildFillQuestion();
+  await setPendingFill(ctx.chat!.id, userId, {
+    expected: fill.expected,
+    accepted: fill.accepted,
+    hintRu: fill.hintRu,
+  });
+  await ctx.reply(fill.prompt);
+}
+
 export function createBot(token: string): Bot {
   const bot = new Bot(token);
 
   bot.command("start", async (ctx) => {
+    const payload = (ctx.match ?? "").toString().trim().toLowerCase();
+
+    if (payload === "quiz" || payload === "cwiczenie") {
+      await ctx.reply("🎯 Quiz w DM — odpowiadaj tutaj (nie spoilujemy grupy).");
+      await sendMcInDm(ctx);
+      return;
+    }
+    if (payload === "pisz" || payload === "slowo") {
+      await ctx.reply("✍️ Ćwiczenie «jedno słowo» — tylko w DM.");
+      await sendFillInDm(ctx);
+      return;
+    }
+    if (payload === "ask" || payload === "pomoc_dm") {
+      await ctx.reply(
+        [
+          "Możesz zapytać po rosyjsku, o co chodziło w grupie.",
+          "Odpowiem po polsku (krótki tłumaczenie w nawiasie).",
+          "Możesz też wysłać voice.",
+          "",
+          "Albo: /quiz · /pisz · /tema · /frazy …",
+        ].join("\n"),
+      );
+      return;
+    }
+    if (payload === "tema") {
+      await ctx.reply(formatThemePost("full"));
+      return;
+    }
+
     await ctx.reply(
       [
         "Cześć! Jestem Pan Przepraszam — klub polski A2.",
-        "Ćwiczymy mówienie i słownictwo.",
+        "",
+        "📌 W grupie: wspólne zadania i rozmowa między wami.",
+        "📩 W DM: odpowiedzi, quizy, poprawki.",
         "",
         formatHelp(),
       ].join("\n"),
@@ -166,12 +222,18 @@ export function createBot(token: string): Bot {
       const waiting = await ctx.reply("📚 Dobieram top 10 zwrotów…");
       try {
         const pack = await generateTopPhrases(custom);
-        await ctx.reply(formatTopicPack(pack));
+        const text = formatTopicPack(pack);
+        if (isGroup(ctx.chat?.type)) {
+          await ctx.reply(
+            `${text}\n\n💬 Omówcie w grupie.\n📩 Ćwiczenia i pytania do bota — w DM.`,
+            { reply_markup: dmKeyboard("ask", "➡️ Pytania / poprawki w DM") },
+          );
+        } else {
+          await ctx.reply(text);
+        }
       } catch (error) {
         console.error("topic pack failed", error);
-        await ctx.reply(
-          `Nie udało się dobrać fraz.\n${geminiErrorHint(error)}`,
-        );
+        await ctx.reply(`Nie udało się dobrać fraz.\n${geminiErrorHint(error)}`);
       } finally {
         try {
           await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
@@ -181,14 +243,29 @@ export function createBot(token: string): Bot {
       }
       return;
     }
-    await ctx.reply(formatThemePost("full"));
-    await ctx.reply(
-      [
-        "🎧 /glos — wymowa zwrotów dnia",
-        "📚 /frazy <temat> — top 10 popularnych zwrotów + słowa kluczowe",
-        "   np. /frazy на заправке   или   /tema u fryzjera",
-      ].join("\n"),
-    );
+
+    const body = formatThemePost("full");
+    if (isGroup(ctx.chat?.type)) {
+      await ctx.reply(
+        [
+          body,
+          "",
+          "💬 Porozmawiajcie o pytaniach w grupie.",
+          "📩 Odpowiedzi i poprawki — w prywatnej wiadomości.",
+        ].join("\n"),
+        {
+          reply_markup: new InlineKeyboard()
+            .url("➡️ Quiz w DM", `https://t.me/${botUsername()}?start=quiz`)
+            .row()
+            .url("➡️ Napisz słowo w DM", `https://t.me/${botUsername()}?start=pisz`)
+            .row()
+            .url("➡️ Zapytaj bota", `https://t.me/${botUsername()}?start=ask`),
+        },
+      );
+      return;
+    }
+    await ctx.reply(body);
+    await ctx.reply("Dalej: /quiz · /pisz · /glos · /frazy <temat>");
   });
 
   bot.command(["frazy", "phrases"], async (ctx) => {
@@ -205,7 +282,15 @@ export function createBot(token: string): Bot {
     const waiting = await ctx.reply("📚 Dobieram top 10 zwrotów…");
     try {
       const pack = await generateTopPhrases(topic);
-      await ctx.reply(formatTopicPack(pack));
+      const text = formatTopicPack(pack);
+      if (isGroup(ctx.chat?.type)) {
+        await ctx.reply(
+          `${text}\n\n💬 Omówcie frazy w grupie.\n📩 Ćwiczenia — w DM.`,
+          { reply_markup: dmKeyboard("quiz", "➡️ Ćwicz w DM") },
+        );
+      } else {
+        await ctx.reply(text);
+      }
     } catch (error) {
       console.error("topic pack failed", error);
       await ctx.reply(`Nie udało się dobrać fraz.\n${geminiErrorHint(error)}`);
@@ -248,27 +333,37 @@ export function createBot(token: string): Bot {
     if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
       await rememberGroupChatId(ctx.chat.id);
     }
-    const q = buildMcQuestion();
-    const kb = new InlineKeyboard();
-    q.options.forEach((opt, i) => {
-      // callback_data max 64 bytes — store indexes only
-      kb.text(`${"ABC"[i]}. ${opt.slice(0, 40)}`, `mc:${q.correctIndex}:${i}`).row();
-    });
-    await ctx.reply(q.prompt + "\n\nWybierz przycisk 👇", { reply_markup: kb });
+    if (isGroup(ctx.chat?.type)) {
+      const { theme } = themeForDate();
+      await ctx.reply(
+        [
+          `🎯 Zadanie wspólne: quiz — ${theme.titlePl}`,
+          "",
+          "Każdy rozwiązuje u siebie w DM (bez spoilowania).",
+          "Potem możecie omówić w grupie, a bota spytać o trudne miejsca.",
+        ].join("\n"),
+        { reply_markup: dmKeyboard("quiz", "➡️ Rozwiąż quiz w DM") },
+      );
+      return;
+    }
+    await sendMcInDm(ctx);
   });
 
   bot.command(["pisz", "slowo"], async (ctx) => {
     if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
       await rememberGroupChatId(ctx.chat.id);
     }
-    const { userId } = displayName(ctx);
-    const fill = buildFillQuestion();
-    await setPendingFill(ctx.chat!.id, userId, {
-      expected: fill.expected,
-      accepted: fill.accepted,
-      hintRu: fill.hintRu,
-    });
-    await ctx.reply(fill.prompt);
+    if (isGroup(ctx.chat?.type)) {
+      await ctx.reply(
+        [
+          "✍️ Zadanie: napisz jedno słowo po polsku.",
+          "Odpowiedź tylko w DM — w grupie bez spoilowania.",
+        ].join("\n"),
+        { reply_markup: dmKeyboard("pisz", "➡️ Napisz słowo w DM") },
+      );
+      return;
+    }
+    await sendFillInDm(ctx);
   });
 
   bot.on("callback_query:data", async (ctx) => {
@@ -277,6 +372,15 @@ export function createBot(token: string): Bot {
       await ctx.answerCallbackQuery();
       return;
     }
+    // MC answers only make sense in DM
+    if (ctx.chat && isGroup(ctx.chat.type)) {
+      await ctx.answerCallbackQuery({ text: "Otwórz quiz w DM" });
+      await ctx.reply("Quiz rozwiązujemy w prywatnej wiadomości.", {
+        reply_markup: dmKeyboard("quiz"),
+      });
+      return;
+    }
+
     const parts = data.split(":");
     const correctIndex = Number(parts[1]);
     const chosenIndex = Number(parts[2]);
@@ -292,12 +396,12 @@ export function createBot(token: string): Bot {
       await ctx.answerCallbackQuery({ text: "Brawo! +1" });
       await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => undefined);
       await ctx.reply(
-        `✅ Dobrze, ${name}! +1 punkt\nNapisz /pisz — krótkie ćwiczenie «jedno słowo».\nLub /quiz — kolejne pytanie z przyciskami.`,
+        `✅ Dobrze, ${name}! +1 punkt\nNapisz /pisz — jedno słowo.\nLub /quiz — kolejne pytanie.`,
       );
     } else {
       await ctx.answerCallbackQuery({ text: "Nie tym razem" });
       await ctx.reply(
-        `❌ Nie tym razem.\nPoprawna była opcja ${"ABC"[correctIndex]}.\nSpróbuj /quiz jeszcze raz — albo /pisz (wpisz jedno słowo).`,
+        `❌ Nie tym razem.\nPoprawna była opcja ${"ABC"[correctIndex]}.\nSpróbuj /quiz lub /pisz.`,
       );
     }
   });
@@ -309,7 +413,9 @@ export function createBot(token: string): Bot {
 
   bot.command("slownik", async (ctx) => {
     if (isGroup(ctx.chat?.type)) {
-      await ctx.reply("Słownik słabych słów działa w DM — napisz do mnie prywatnie /slownik.");
+      await ctx.reply("Słownik działa w DM.", {
+        reply_markup: dmKeyboard("ask", "➡️ Otwórz DM"),
+      });
       return;
     }
     const { userId } = displayName(ctx);
@@ -324,23 +430,39 @@ export function createBot(token: string): Bot {
     const chatType = ctx.chat.type;
     const { userId, name } = displayName(ctx);
 
-    // Pending "write one word" exercise takes priority
+    // Group: humans talk to each other; bot only redirects
+    if (isGroup(chatType)) {
+      if (isGroupCommand(ctx)) return;
+      const username = botUsername().toLowerCase();
+      const mentioned = text.toLowerCase().includes(`@${username}`);
+      const replyToBot = Boolean(ctx.message.reply_to_message?.from?.is_bot);
+      if (mentioned || replyToBot) {
+        await redirectToDm(
+          ctx,
+          "Napisz do mnie w DM — poprawię / wyjaśnię.\nW grupie zostawcie rozmowę dla ludzi 🙂",
+          "ask",
+        );
+      }
+      return;
+    }
+
+    // DM: pending fill-in
     const pending = await peekPendingFill(ctx.chat.id, userId);
     if (pending) {
       const answer = normalizeAnswer(text);
       if (!answer) return;
       await takePendingFill(ctx.chat.id, userId);
-      if (isFillCorrect(text, {
-        id: "pending",
-        prompt: "",
-        expected: pending.expected,
-        accepted: pending.accepted,
-        hintRu: pending.hintRu,
-      })) {
+      if (
+        isFillCorrect(text, {
+          id: "pending",
+          prompt: "",
+          expected: pending.expected,
+          accepted: pending.accepted,
+          hintRu: pending.hintRu,
+        })
+      ) {
         await addScore({ userId, displayName: name, points: 1 });
-        await ctx.reply(
-          `✅ Tak! «${pending.expected}»\n+1 punkt. Jeszcze? /pisz albo /quiz`,
-        );
+        await ctx.reply(`✅ Tak! «${pending.expected}»\n+1 punkt. Jeszcze? /pisz albo /quiz`);
       } else {
         await saveWeakWord({
           userId,
@@ -354,8 +476,6 @@ export function createBot(token: string): Bot {
       return;
     }
 
-    if (isGroup(chatType) && !shouldHandleGroupMessage(ctx)) return;
-
     try {
       await runCoachTurn(ctx, text);
     } catch (error) {
@@ -367,9 +487,12 @@ export function createBot(token: string): Bot {
   });
 
   bot.on(["message:voice", "message:audio"], async (ctx) => {
-    const chatType = ctx.chat.type;
-    if (isGroup(chatType) && !shouldHandleGroupMessage(ctx)) {
-      await ctx.reply("W grupie wyślij voice jako odpowiedź (reply) na moją wiadomość.");
+    if (isGroup(ctx.chat.type)) {
+      await redirectToDm(
+        ctx,
+        "Voice do poprawy wyślij w DM.\nW grupie możecie omawiać temat między sobą.",
+        "ask",
+      );
       return;
     }
 
@@ -384,7 +507,7 @@ export function createBot(token: string): Bot {
       const mimeType = audio?.mime_type || "audio/ogg";
       const transcript = await transcribePolishAudio({ bytes, mimeType });
       if (!transcript) {
-        await ctx.reply("Nie dosłyszałem. Nagraj jeszcze raz wyraźniej po polsku.");
+        await ctx.reply("Nie dosłyszałem. Nagraj jeszcze raz wyraźniej.");
         return;
       }
       await runCoachTurn(ctx, transcript, {
@@ -392,9 +515,7 @@ export function createBot(token: string): Bot {
       });
     } catch (error) {
       console.error("voice message failed", error);
-      await ctx.reply(
-        `Nie udało się rozpoznać głosu.\n${geminiErrorHint(error)}`,
-      );
+      await ctx.reply(`Nie udało się rozpoznać głosu.\n${geminiErrorHint(error)}`);
     } finally {
       try {
         await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
@@ -421,5 +542,17 @@ export async function broadcastToGroup(bot: Bot, text: string): Promise<void> {
     console.warn("No group chat id yet — skip broadcast");
     return;
   }
-  await bot.api.sendMessage(chatId, text);
+  const username = botUsername();
+  await bot.api.sendMessage(
+    chatId,
+    `${text}\n\n📩 Ćwiczenia i poprawki — w DM.`,
+    {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: "➡️ Quiz w DM", url: `https://t.me/${username}?start=quiz` }],
+          [{ text: "➡️ Zapytaj bota", url: `https://t.me/${username}?start=ask` }],
+        ],
+      },
+    },
+  );
 }
