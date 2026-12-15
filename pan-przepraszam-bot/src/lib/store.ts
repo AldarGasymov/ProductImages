@@ -21,11 +21,21 @@ export type PendingFill = {
   exp: number;
 };
 
+export type UserMode = "solo" | "group";
+
+export type UserProfile = {
+  mode: UserMode;
+  lessonId: number;
+  displayName: string;
+  updatedAt: number;
+};
+
 type Db = {
   groupChatId: number | null;
   boards: Record<string, Record<string, ScoreRow>>;
   weak: Record<string, WeakWord[]>;
   pendingFills: Record<string, PendingFill>;
+  profiles: Record<string, UserProfile>;
 };
 
 const DATA_DIR = path.resolve(process.cwd(), "data");
@@ -49,10 +59,76 @@ async function load(): Promise<Db> {
       boards: data.boards ?? {},
       weak: data.weak ?? {},
       pendingFills: data.pendingFills ?? {},
+      profiles: data.profiles ?? {},
     };
   } catch {
-    return { groupChatId: null, boards: {}, weak: {}, pendingFills: {} };
+    return {
+      groupChatId: null,
+      boards: {},
+      weak: {},
+      pendingFills: {},
+      profiles: {},
+    };
   }
+}
+
+export async function getUserProfile(userId: string): Promise<UserProfile | null> {
+  const db = await load();
+  return db.profiles[userId] ?? null;
+}
+
+export async function setUserMode(
+  userId: string,
+  mode: UserMode,
+  displayName: string,
+): Promise<UserProfile> {
+  const db = await load();
+  const prev = db.profiles[userId];
+  const next: UserProfile = {
+    mode,
+    lessonId: prev?.lessonId ?? 1,
+    displayName: displayName || prev?.displayName || userId,
+    updatedAt: Date.now(),
+  };
+  db.profiles[userId] = next;
+  await save(db);
+  return next;
+}
+
+export async function getOrCreateProfile(
+  userId: string,
+  displayName: string,
+): Promise<UserProfile> {
+  const existing = await getUserProfile(userId);
+  if (existing) return existing;
+  return setUserMode(userId, "group", displayName);
+}
+
+export async function setLessonProgress(
+  userId: string,
+  lessonId: number,
+  displayName: string,
+): Promise<UserProfile> {
+  const db = await load();
+  const prev = db.profiles[userId];
+  const next: UserProfile = {
+    mode: prev?.mode ?? "solo",
+    lessonId: Math.max(1, Math.min(20, Math.floor(lessonId))),
+    displayName: displayName || prev?.displayName || userId,
+    updatedAt: Date.now(),
+  };
+  db.profiles[userId] = next;
+  await save(db);
+  return next;
+}
+
+export async function advanceLesson(
+  userId: string,
+  displayName: string,
+): Promise<UserProfile> {
+  const prev = await getOrCreateProfile(userId, displayName);
+  const nextId = prev.lessonId >= 20 ? 20 : prev.lessonId + 1;
+  return setLessonProgress(userId, nextId, displayName);
 }
 
 function fillKey(chatId: number | string, userId: string): string {

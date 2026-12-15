@@ -66,20 +66,22 @@ export function formatWeakWords(words: WeakWord[]): string {
 
 export function formatHelp(): string {
   return [
-    "Pan Przepraszam — klub A2",
+    "Pan Przepraszam — klub A1–A2",
     "",
-    "📌 GRUPA = wspólne zadania + rozmowa ludzi",
-    "📩 DM = quiz, słowa, poprawki, pytania",
+    "/tryb — indywidualny lub grupowy",
     "",
-    "/tema — temat dnia (w grupie z przyciskami do DM)",
-    "/frazy <temat> — top 10 zwrotów + kluczowe słowa",
-    "/quiz — w grupie: link do DM; w DM: przyciski A/B/C",
-    "/pisz — w grupie: link do DM; w DM: jedno słowo",
+    "👤 Indywidualny: /lekcja · /dalej · /cwicz",
+    "👥 Grupowy: /tema w grupie, odpowiedzi w DM",
+    "",
+    "/tema — temat dnia (grupa → przyciski do DM)",
+    "/frazy <temat> — top 10 zwrotów + słowa kluczowe",
+    "/quiz — DM: A/B/C; grupa: link do DM",
+    "/pisz — DM: jedno słowo",
     "/glos — audio wymowy",
     "/ranking — punkty",
     "/slownik — słabe słowa (DM)",
     "",
-    "Po rozmowie w grupie: otwórz DM i zapytaj po rosyjsku — odpowiem po polsku.",
+    "Pisz po rosyjsku — odpowiem po polsku.",
   ].join("\n");
 }
 

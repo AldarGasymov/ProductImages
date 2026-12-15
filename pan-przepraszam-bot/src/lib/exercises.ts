@@ -1,3 +1,4 @@
+import type { Lesson } from "./lessons.js";
 import { themeForDate, type DailyTheme } from "./topics.js";
 
 export type McQuestion = {
@@ -83,6 +84,53 @@ function glossForHint(theme: DailyTheme, hint: string): string {
   const hit = theme.phrases.find((p) => p.pl.toLowerCase().includes(hint.toLowerCase()));
   if (hit) return `${hint} — z kontekstu: ${hit.ru}`;
   return hint;
+}
+
+/** MC from a solo-course lesson phrase */
+export function buildMcFromLesson(lesson: Lesson): McQuestion {
+  const phrase = lesson.phrases[Math.floor(Math.random() * lesson.phrases.length)]!;
+  const distractors = shuffle(
+    lesson.phrases.map((p) => p.pl).filter((pl) => pl !== phrase.pl),
+  ).slice(0, 2);
+  // pad from other phrases' keys if needed
+  while (distractors.length < 2) {
+    distractors.push(lesson.phrases[distractors.length % lesson.phrases.length]!.pl + "?");
+  }
+  const options = shuffle([phrase.pl, ...distractors.slice(0, 2)]);
+  const correctIndex = options.findIndex((o) => o === phrase.pl);
+  return {
+    id: `mc-lesson-${lesson.id}-${Date.now()}`,
+    prompt: `🎯 Lekcja ${lesson.id}: wybierz polski odpowiednik:\n«${phrase.ru}»\n\n${lesson.titlePl}`,
+    options,
+    correctIndex: Math.max(0, correctIndex),
+    explain: `✅ ${phrase.pl}\n(${phrase.ru})`,
+  };
+}
+
+/** Fill one keyword from the current lesson */
+export function buildFillFromLesson(lesson: Lesson): FillQuestion {
+  const phrase = lesson.phrases[Math.floor(Math.random() * lesson.phrases.length)]!;
+  const key = phrase.keys[0] ?? phrase.pl.split(/\s+/)[0] ?? phrase.pl;
+  const expected = key;
+  const accepted = [key, key.replace(/ć$/, "c"), key.replace(/ą$/, "a")].map((s) =>
+    normalizeAnswer(s),
+  );
+  return {
+    id: `fill-lesson-${lesson.id}-${Date.now()}`,
+    prompt: [
+      `✍️ Lekcja ${lesson.id} — napisz JEDNO słowo:`,
+      "",
+      `Z frazy: ${phrase.pl}`,
+      `(${phrase.ru})`,
+      "",
+      `Kluczowe słowo zaczyna się na «${expected[0]?.toUpperCase() ?? "?"}»… (${expected.length} liter)`,
+      "",
+      "Odpowiedz zwykłą wiadomością.",
+    ].join("\n"),
+    expected,
+    accepted: [...new Set(accepted)],
+    hintRu: phrase.ru,
+  };
 }
 
 export function normalizeAnswer(raw: string): string {

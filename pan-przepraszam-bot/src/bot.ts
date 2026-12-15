@@ -1,6 +1,8 @@
 import { Bot, InlineKeyboard, InputFile, webhookCallback, type Context } from "grammy";
 import {
+  buildFillFromLesson,
   buildFillQuestion,
+  buildMcFromLesson,
   buildMcQuestion,
   isFillCorrect,
   normalizeAnswer,
@@ -13,16 +15,23 @@ import {
   generateTopPhrases,
   transcribePolishAudio,
 } from "./lib/gemini.js";
+import { formatLesson, formatModeHelp, getLesson, lessonContextForCoach } from "./lib/lessons.js";
 import {
   addScore,
+  advanceLesson,
   getGroupChatId,
+  getOrCreateProfile,
+  getUserProfile,
   leaderboard,
   listWeakWords,
   peekPendingFill,
   rememberGroupChatId,
   saveWeakWord,
+  setLessonProgress,
   setPendingFill,
+  setUserMode,
   takePendingFill,
+  type UserMode,
 } from "./lib/store.js";
 import { themeForDate } from "./lib/topics.js";
 import {
@@ -118,15 +127,22 @@ async function runCoachTurn(
 
   const { userId, name } = displayName(ctx);
   const where = chatType === "private" ? "private DM" : "group chat";
+  const profile = await getUserProfile(userId);
 
   if (opts?.heardLabel) {
     await ctx.reply(opts.heardLabel);
   }
 
+  const modeContext =
+    profile?.mode === "solo"
+      ? lessonContextForCoach(profile.lessonId)
+      : "Learner mode: group club — use today's theme; help after group discussion.";
+
   const raw = await coachReply({
     userMessage,
     context: [
       themeContextForCoach(),
+      modeContext,
       `Chat: ${where}. Learner: ${name} (id=${userId}).`,
       "Learner may write in Russian or Polish. Always understand both.",
       "Reply mainly in Polish (A2). Short Russian gloss in parentheses is OK.",
@@ -144,8 +160,20 @@ async function runCoachTurn(
   await replyTextAndVoice(ctx, meta.clean || "Napisz proszę jeszcze raz po polsku 🙂");
 }
 
-async function sendMcInDm(ctx: Context): Promise<void> {
-  const q = buildMcQuestion();
+async function sendMcInDm(ctx: Context, preferLesson = false): Promise<void> {
+  const { userId, name } = displayName(ctx);
+  let q = buildMcQuestion();
+  if (preferLesson) {
+    const profile = await getOrCreateProfile(userId, name);
+    const lesson = getLesson(profile.lessonId);
+    if (lesson) q = buildMcFromLesson(lesson);
+  } else {
+    const profile = await getUserProfile(userId);
+    if (profile?.mode === "solo") {
+      const lesson = getLesson(profile.lessonId);
+      if (lesson) q = buildMcFromLesson(lesson);
+    }
+  }
   const kb = new InlineKeyboard();
   q.options.forEach((opt, i) => {
     kb.text(`${"ABC"[i]}. ${opt.slice(0, 40)}`, `mc:${q.correctIndex}:${i}`).row();
@@ -153,9 +181,20 @@ async function sendMcInDm(ctx: Context): Promise<void> {
   await ctx.reply(q.prompt + "\n\nWybierz przycisk 👇", { reply_markup: kb });
 }
 
-async function sendFillInDm(ctx: Context): Promise<void> {
-  const { userId } = displayName(ctx);
-  const fill = buildFillQuestion();
+async function sendFillInDm(ctx: Context, preferLesson = false): Promise<void> {
+  const { userId, name } = displayName(ctx);
+  let fill = buildFillQuestion();
+  if (preferLesson) {
+    const profile = await getOrCreateProfile(userId, name);
+    const lesson = getLesson(profile.lessonId);
+    if (lesson) fill = buildFillFromLesson(lesson);
+  } else {
+    const profile = await getUserProfile(userId);
+    if (profile?.mode === "solo") {
+      const lesson = getLesson(profile.lessonId);
+      if (lesson) fill = buildFillFromLesson(lesson);
+    }
+  }
   await setPendingFill(ctx.chat!.id, userId, {
     expected: fill.expected,
     accepted: fill.accepted,
@@ -164,11 +203,27 @@ async function sendFillInDm(ctx: Context): Promise<void> {
   await ctx.reply(fill.prompt);
 }
 
+function modeKeyboard(): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("👤 Indywidualny", "mode:solo")
+    .text("👥 Grupowy", "mode:group");
+}
+
+async function sendLessonCard(ctx: Context, lessonId: number): Promise<void> {
+  const lesson = getLesson(lessonId);
+  if (!lesson) {
+    await ctx.reply("Nie ma takiej lekcji. Użyj /lekcja 1 … /lekcja 20");
+    return;
+  }
+  await ctx.reply(formatLesson(lesson));
+}
+
 export function createBot(token: string): Bot {
   const bot = new Bot(token);
 
   bot.command("start", async (ctx) => {
     const payload = (ctx.match ?? "").toString().trim().toLowerCase();
+    const { userId, name } = displayName(ctx);
 
     if (payload === "quiz" || payload === "cwiczenie") {
       await ctx.reply("🎯 Quiz w DM — odpowiadaj tutaj (nie spoilujemy grupy).");
@@ -187,7 +242,7 @@ export function createBot(token: string): Bot {
           "Odpowiem po polsku (krótki tłumaczenie w nawiasie).",
           "Możesz też wysłać voice.",
           "",
-          "Albo: /quiz · /pisz · /tema · /frazy …",
+          "Albo: /quiz · /pisz · /lekcja · /frazy …",
         ].join("\n"),
       );
       return;
@@ -196,21 +251,126 @@ export function createBot(token: string): Bot {
       await ctx.reply(formatThemePost("full"));
       return;
     }
+    if (payload === "solo" || payload === "group") {
+      const mode = payload as UserMode;
+      await setUserMode(userId, mode, name);
+      await ctx.reply(`OK — tryb: ${mode === "solo" ? "indywidualny" : "grupowy"}.\n\n${formatModeHelp(mode)}`);
+      if (mode === "solo") {
+        const profile = await getOrCreateProfile(userId, name);
+        await sendLessonCard(ctx, profile.lessonId);
+      }
+      return;
+    }
+
+    const profile = await getUserProfile(userId);
+    if (!profile) {
+      await ctx.reply(
+        [
+          "Cześć! Jestem Pan Przepraszam — klub polski A1–A2.",
+          "",
+          "Wybierz tryb nauki:",
+          "👤 Indywidualny — własny kurs 20 lekcji w DM",
+          "👥 Grupowy — wspólne zadania w grupie, odpowiedzi w DM",
+        ].join("\n"),
+        { reply_markup: modeKeyboard() },
+      );
+      return;
+    }
 
     await ctx.reply(
       [
-        "Cześć! Jestem Pan Przepraszam — klub polski A2.",
+        `Cześć, ${name}!`,
+        `Twój tryb: ${profile.mode === "solo" ? "👤 indywidualny (lekcja " + profile.lessonId + "/20)" : "👥 grupowy"}`,
         "",
-        "📌 W grupie: wspólne zadania i rozmowa między wami.",
-        "📩 W DM: odpowiedzi, quizy, poprawki.",
+        formatModeHelp(profile.mode),
         "",
-        formatHelp(),
+        "Zmiana trybu: /tryb",
       ].join("\n"),
     );
   });
 
+  bot.command(["tryb", "mode"], async (ctx) => {
+    if (isGroup(ctx.chat?.type)) {
+      await ctx.reply("Tryb ustawiasz w DM.", {
+        reply_markup: dmKeyboard("ask", "➡️ Otwórz DM i /tryb"),
+      });
+      return;
+    }
+    const profile = await getUserProfile(displayName(ctx).userId);
+    await ctx.reply(
+      [
+        "Wybierz tryb:",
+        profile
+          ? `Teraz: ${profile.mode === "solo" ? "👤 indywidualny" : "👥 grupowy"}`
+          : "Jeszcze nie wybrano.",
+      ].join("\n"),
+      { reply_markup: modeKeyboard() },
+    );
+  });
+
+  bot.command(["lekcja", "lesson"], async (ctx) => {
+    if (isGroup(ctx.chat?.type)) {
+      await redirectToDm(ctx, "Lekcje indywidualne są w DM.", "solo");
+      return;
+    }
+    const { userId, name } = displayName(ctx);
+    await setUserMode(userId, "solo", name);
+    const arg = (ctx.match ?? "").toString().trim();
+    let lessonId = Number(arg);
+    if (!arg || Number.isNaN(lessonId)) {
+      const profile = await getOrCreateProfile(userId, name);
+      lessonId = profile.lessonId;
+    } else {
+      await setLessonProgress(userId, lessonId, name);
+    }
+    await sendLessonCard(ctx, lessonId);
+  });
+
+  bot.command(["dalej", "next"], async (ctx) => {
+    if (isGroup(ctx.chat?.type)) {
+      await redirectToDm(ctx, "Postęp lekcji jest w DM.", "solo");
+      return;
+    }
+    const { userId, name } = displayName(ctx);
+    await setUserMode(userId, "solo", name);
+    const before = await getOrCreateProfile(userId, name);
+    if (before.lessonId >= 20) {
+      await ctx.reply("🎉 Jesteś na ostatniej lekcji — powtórz /cwicz albo wróć: /lekcja 1");
+      await sendLessonCard(ctx, 20);
+      return;
+    }
+    const profile = await advanceLesson(userId, name);
+    if (profile.lessonId === 20) {
+      await ctx.reply("🎉 Ostatnia lekcja tracku!");
+    }
+    await sendLessonCard(ctx, profile.lessonId);
+  });
+
+  bot.command(["cwicz", "trening"], async (ctx) => {
+    if (isGroup(ctx.chat?.type)) {
+      await redirectToDm(ctx, "Trening lekcji — w DM.", "solo");
+      return;
+    }
+    const { userId, name } = displayName(ctx);
+    await setUserMode(userId, "solo", name);
+    const profile = await getOrCreateProfile(userId, name);
+    const lesson = getLesson(profile.lessonId) ?? getLesson(1)!;
+    await ctx.reply(
+      [
+        `🏋️ Trening do lekcji ${lesson.id}: ${lesson.titlePl}`,
+        lesson.practiceRu,
+        "",
+        "1) Quiz z przyciskami (z tej lekcji)",
+        "2) Potem /pisz — jedno słowo z lekcji",
+      ].join("\n"),
+    );
+    await sendMcInDm(ctx, true);
+  });
+
   bot.command("pomoc", async (ctx) => {
-    await ctx.reply(formatHelp());
+    const { userId, name } = displayName(ctx);
+    const profile = await getOrCreateProfile(userId, name);
+    await ctx.reply(`${formatModeHelp(profile.mode)}\n\n${formatHelp()}`);
   });
 
   bot.command("tema", async (ctx) => {
@@ -368,6 +528,32 @@ export function createBot(token: string): Bot {
 
   bot.on("callback_query:data", async (ctx) => {
     const data = ctx.callbackQuery.data;
+
+    if (data === "mode:solo" || data === "mode:group") {
+      const mode = data === "mode:solo" ? "solo" : "group";
+      const { userId, name } = displayName(ctx);
+      if (ctx.chat && isGroup(ctx.chat.type)) {
+        await ctx.answerCallbackQuery({ text: "Ustaw tryb w DM" });
+        await ctx.reply("Tryb wybierasz w prywatnej wiadomości.", {
+          reply_markup: dmKeyboard(mode, "➡️ Wybierz tryb w DM"),
+        });
+        return;
+      }
+      await setUserMode(userId, mode, name);
+      await ctx.answerCallbackQuery({
+        text: mode === "solo" ? "Tryb indywidualny" : "Tryb grupowy",
+      });
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => undefined);
+      await ctx.reply(
+        `OK — tryb: ${mode === "solo" ? "👤 indywidualny" : "👥 grupowy"}.\n\n${formatModeHelp(mode)}`,
+      );
+      if (mode === "solo") {
+        const profile = await getOrCreateProfile(userId, name);
+        await sendLessonCard(ctx, profile.lessonId);
+      }
+      return;
+    }
+
     if (!data.startsWith("mc:")) {
       await ctx.answerCallbackQuery();
       return;
