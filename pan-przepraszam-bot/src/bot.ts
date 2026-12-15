@@ -6,7 +6,13 @@ import {
   normalizeAnswer,
 } from "./lib/exercises.js";
 import { extractMeta, formatHelp, formatLeaderboard, formatThemePost, formatWeakWords, themeContextForCoach } from "./lib/format.js";
-import { coachReply, geminiErrorHint, transcribePolishAudio } from "./lib/gemini.js";
+import {
+  coachReply,
+  formatTopicPack,
+  geminiErrorHint,
+  generateTopPhrases,
+  transcribePolishAudio,
+} from "./lib/gemini.js";
 import {
   addScore,
   getGroupChatId,
@@ -155,8 +161,61 @@ export function createBot(token: string): Bot {
     if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
       await rememberGroupChatId(ctx.chat.id);
     }
+    const custom = (ctx.match ?? "").toString().trim();
+    if (custom) {
+      const waiting = await ctx.reply("📚 Dobieram top 10 zwrotów…");
+      try {
+        const pack = await generateTopPhrases(custom);
+        await ctx.reply(formatTopicPack(pack));
+      } catch (error) {
+        console.error("topic pack failed", error);
+        await ctx.reply(
+          `Nie udało się dobrać fraz.\n${geminiErrorHint(error)}`,
+        );
+      } finally {
+        try {
+          await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
     await ctx.reply(formatThemePost("full"));
-    await ctx.reply("🎧 Napisz /glos żeby usłyszeć wymowę zwrotów.\n🎤 Możesz też wysłać wiadomość głosową.");
+    await ctx.reply(
+      [
+        "🎧 /glos — wymowa zwrotów dnia",
+        "📚 /frazy <temat> — top 10 popularnych zwrotów + słowa kluczowe",
+        "   np. /frazy на заправке   или   /tema u fryzjera",
+      ].join("\n"),
+    );
+  });
+
+  bot.command(["frazy", "phrases"], async (ctx) => {
+    if (isGroup(ctx.chat?.type) && ctx.chat?.id) {
+      await rememberGroupChatId(ctx.chat.id);
+    }
+    const topic = (ctx.match ?? "").toString().trim();
+    if (!topic) {
+      await ctx.reply(
+        "Podaj temat po rosyjsku lub polsku.\nPrzykład:\n/frazy в магазине\n/frazy u lekarza",
+      );
+      return;
+    }
+    const waiting = await ctx.reply("📚 Dobieram top 10 zwrotów…");
+    try {
+      const pack = await generateTopPhrases(topic);
+      await ctx.reply(formatTopicPack(pack));
+    } catch (error) {
+      console.error("topic pack failed", error);
+      await ctx.reply(`Nie udało się dobrać fraz.\n${geminiErrorHint(error)}`);
+    } finally {
+      try {
+        await ctx.api.deleteMessage(ctx.chat.id, waiting.message_id);
+      } catch {
+        /* ignore */
+      }
+    }
   });
 
   bot.command("glos", async (ctx) => {

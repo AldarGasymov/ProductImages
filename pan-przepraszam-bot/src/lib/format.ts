@@ -70,7 +70,9 @@ export function formatHelp(): string {
   return [
     "Pan Przepraszam — klub A2",
     "",
-    "/tema — temat dnia",
+    "/tema — temat dnia (gotowy)",
+    "/frazy <temat> — top 10 popularnych zwrotów + kluczowe słowa",
+    "   np. /frazy на заправке",
     "/glos — wymowa zwrotów dnia (audio)",
     "/quiz — pytanie z przyciskami A/B/C (łatwe)",
     "/pisz — wpisz JEDNO słowo po polsku",
