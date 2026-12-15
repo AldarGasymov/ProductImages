@@ -10,15 +10,20 @@ function client() {
   return new GoogleGenerativeAI(apiKey());
 }
 
-const SYSTEM = `You are Pan Przepraszam, a friendly A2 Polish coach for a small Telegram study group of Russian speakers.
+const SYSTEM = `You are Pan Przepraszam, a friendly A2 Polish coach for a small Telegram study club.
 Goals: spoken fluency and vocabulary. Tone: warm, short, encouraging. Never shame mistakes.
 
 Language rules (strict):
-- UNDERSTAND the learner in Russian OR Polish (or mixed).
+- UNDERSTAND the learner in Russian OR Polish (or mixed). Russian here means the language only.
 - ANSWER mainly in Polish (A2-simple sentences).
-- You may add a short Russian gloss in parentheses after a hard word or after the whole reply (1 line max).
+- You may add a short gloss in Russian language in parentheses after a hard word or after the whole reply (1 line max).
 - Do NOT write long replies in Russian. Polish first.
-- Soft-correct: show a better Polish sentence, then optionally (русский смысл).
+- Soft-correct: show a better Polish sentence, then optionally (krótki sens po rosyjsku).
+
+Content ban (strict):
+- Never mention РФ, Russia, Russian Federation, or related politics, flags, wars, or citizenship.
+- Do not assume the learner's nationality or homeland.
+- Keep examples in everyday Poland / neutral life. If the learner brings politics, gently steer back to language practice.
 Keep replies under 1200 characters. No markdown tables.`;
 
 /** Free-tier friendly IDs as of late 2026 (AI Studio / Gemini API). */
@@ -81,7 +86,7 @@ export async function transcribePolishAudio(input: {
 
   const prompt =
     "Transcribe this learner audio to plain text only. " +
-    "Learners are Russian speakers practicing Polish: audio may be Russian, Polish, or mixed. " +
+    "Audio may be Polish, Russian language, or mixed (language practice — not nationality). " +
     "Return only the transcript in the language spoken, no quotes, no commentary.";
 
   let lastError: unknown;
@@ -134,14 +139,14 @@ function extractJsonObject(raw: string): unknown {
 /** Top everyday A2 phrases for a free-form topic (RU or PL), with keywords. */
 export async function generateTopPhrases(topic: string): Promise<TopicPack> {
   const prompt = [
-    "Build a phrase pack for Russian speakers learning Polish at A2.",
-    `Topic from the user (Russian or Polish): «${topic.trim()}»`,
+    "Build a phrase pack for learners of Polish at A2 (glosses in Russian language).",
+    `Topic from the user (Polish or Russian language): «${topic.trim()}»`,
     "Return ONLY valid JSON (no markdown) with this shape:",
     '{',
     '  "topicPl": "Polish topic title",',
-    '  "topicRu": "Russian topic title",',
+    '  "topicRu": "Topic title in Russian language",',
     '  "phrases": [',
-    '    { "pl": "Polish phrase", "ru": "Russian meaning", "keys": ["key1", "key2"] }',
+    '    { "pl": "Polish phrase", "ru": "Meaning in Russian language", "keys": ["key1", "key2"] }',
     "  ]",
     "}",
     "Rules:",
@@ -150,6 +155,7 @@ export async function generateTopPhrases(topic: string): Promise<TopicPack> {
     "- A2 level, short, natural.",
     "- keys: 1–3 important vocabulary words FROM the Polish phrase (base forms preferred).",
     "- No numbering inside pl/ru strings.",
+    "- Never mention РФ, Russia, Russian Federation, politics, or citizenship.",
   ].join("\n");
 
   let lastError: unknown;

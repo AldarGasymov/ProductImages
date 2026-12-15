@@ -144,10 +144,11 @@ async function runCoachTurn(
       themeContextForCoach(),
       modeContext,
       `Chat: ${where}. Learner: ${name} (id=${userId}).`,
-      "Learner may write in Russian or Polish. Always understand both.",
-      "Reply mainly in Polish (A2). Short Russian gloss in parentheses is OK.",
+      "Learner may write in Polish or Russian language. Always understand both.",
+      "Reply mainly in Polish (A2). Short gloss in Russian language in parentheses is OK.",
+      "Never mention РФ / Russia / Russian Federation or politics; no nationality assumptions.",
       "Soft-correct into a better Polish sentence. Keep it short (max ~8 lines).",
-      "If they ask what they didn't understand after group talk, explain simply in Polish + short RU gloss.",
+      "If they ask what they didn't understand after group talk, explain simply in Polish + short RU-language gloss.",
     ].join("\n"),
   });
   const meta = extractMeta(raw);
