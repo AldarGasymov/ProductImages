@@ -1,0 +1,29 @@
+{
+  "name": "pan-przepraszam-bot",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Free-tier Telegram A2 Polish study bot (Grammy + Gemini)",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "check": "tsc --noEmit",
+    "theme": "tsx src/scripts/print-theme.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@google/generative-ai": "^0.24.1",
+    "dotenv": "^16.6.1",
+    "grammy": "^1.38.3",
+    "msedge-tts": "^2.1.1",
+    "node-cron": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/node-cron": "^3.0.11",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2"
+  }
+}
